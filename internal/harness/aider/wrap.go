@@ -32,57 +32,11 @@ func splitLangPrefix(s string) (lang, cmd string, ok bool) {
 	return lang, cmd, true
 }
 
-// wrapCommand builds the ctxcop wrap for one command. Routing through
-// `bash -c` (rather than a bare `ctxcop run -- <cmd>` prefix) means the
-// whole original string — compound commands ("a && b"), env-var
-// prefixes ("CI=1 pytest"), cd-prefixes — keeps its shell semantics
-// intact, and its combined output flows through ctxcop's redactor as a
-// single unit instead of only the first shell word.
 func wrapCommand(self string, streaming bool, cmd string) string {
-	subcmd := "run"
-	if streaming {
-		subcmd = "run --stream"
-	}
-	return shellwrap.Quote(self) + " " + subcmd + " -- bash -c " + shellwrap.Quote(cmd)
+	return shellwrap.Wrap(self, streaming, cmd)
 }
 
-// parseWrap recognizes a string this adapter produced and returns the
-// original pre-wrap command. It requires an EXACT structural match —
-// the self token immediately followed by the run marker, followed by a
-// single quoted shell word that consumes the rest of the string with
-// nothing left over — not a substring search anywhere in the value.
-// That anchoring is what stops a repo-committed `.aider.conf.yml` from
-// planting look-alike marker text (e.g. as a second command joined with
-// `&&`/`;`) to trick install into skipping the real wrap.
-//
-// The self token must equal the resolved binary path (or its quoted
-// form) or the bare "ctxcop" PATH-fallback; a token that merely looks
-// like a shell word but isn't ctxcop's own identity is rejected, so the
-// safe default on any doubt is to wrap again rather than skip.
-func parseWrap(s, self string) (inner string, streaming bool, ok bool) {
-	trimmed := strings.TrimSpace(s)
-	for _, cand := range []string{self, shellwrap.Quote(self), "ctxcop"} {
-		if cand == "" {
-			continue
-		}
-		for _, stream := range []bool{true, false} {
-			marker := " run -- bash -c "
-			if stream {
-				marker = " run --stream -- bash -c "
-			}
-			prefix := cand + marker
-			if !strings.HasPrefix(trimmed, prefix) {
-				continue
-			}
-			inner, ok := shellwrap.Unquote(trimmed[len(prefix):])
-			if !ok {
-				continue
-			}
-			return inner, stream, true
-		}
-	}
-	return "", false, false
-}
+func parseWrap(s, self string) (string, bool, bool) { return shellwrap.ParseWrap(s, self) }
 
 // wrapEntry wraps one lint-cmd/test-cmd string, preserving a language
 // prefix if present. Returns (newValue, changed); changed is false

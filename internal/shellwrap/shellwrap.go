@@ -19,13 +19,24 @@ func SelfPath() string {
 	return "ctxcop"
 }
 
+// isBareWord reports whether s is safe as an unquoted POSIX shell word.
+// An allowlist, not a denylist: any byte not listed (;&|<>(){}~*?[]#!
+// and anything else) could end the word or expand, so it forces quoting.
+func isBareWord(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', strings.IndexByte("._/:@%,+=-", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return s != ""
+}
+
 // Quote returns s as a single POSIX shell word, single-quoting only
 // when necessary.
 func Quote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	if !strings.ContainsAny(s, " \t\n'\"\\$`") {
+	if isBareWord(s) {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -43,10 +54,7 @@ func Unquote(s string) (string, bool) {
 		return "", false
 	}
 	if s[0] != '\'' {
-		if !strings.ContainsAny(s, " \t\n'\"\\$`") {
-			return s, true
-		}
-		return "", false
+		return s, isBareWord(s)
 	}
 	var b strings.Builder
 	i := 0
@@ -76,4 +84,40 @@ func Unquote(s string) (string, bool) {
 		return "", false // trailing garbage after the quoted word
 	}
 	return "", false
+}
+
+// Wrap builds `<self> run [--stream] -- bash -c <cmd>`. Routing through
+// `bash -c` keeps compound commands, env prefixes and heredocs intact.
+func Wrap(self string, streaming bool, cmd string) string {
+	subcmd := "run"
+	if streaming {
+		subcmd = "run --stream"
+	}
+	return Quote(self) + " " + subcmd + " -- bash -c " + Quote(cmd)
+}
+
+// ParseWrap recognizes a string Wrap produced and returns the inner
+// command. It requires an exact structural match: the self token (the
+// resolved path, its quoted form, or bare "ctxcop"), the run marker, then
+// one shell word that consumes the rest. A prefix match is not enough:
+// `ctxcop run -- true; cat creds` would run its tail outside the wrap.
+func ParseWrap(s, self string) (inner string, streaming bool, ok bool) {
+	trimmed := strings.TrimSpace(s)
+	for _, cand := range []string{self, Quote(self), "ctxcop"} {
+		if cand == "" {
+			continue
+		}
+		for _, stream := range []bool{true, false} {
+			marker := " run -- bash -c "
+			if stream {
+				marker = " run --stream -- bash -c "
+			}
+			if rest, found := strings.CutPrefix(trimmed, cand+marker); found {
+				if inner, ok := Unquote(rest); ok {
+					return inner, stream, true
+				}
+			}
+		}
+	}
+	return "", false, false
 }

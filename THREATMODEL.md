@@ -171,6 +171,20 @@ list with the commit that closed them so the history is preserved.
 
 ### Closed
 
+- **Bash wrap escape via shell metacharacters.** Two paths let part of
+  a Claude Code `Bash` command run outside `ctxcop run`, with output
+  reaching the model unredacted (PostToolUse does not re-scan `Bash`):
+  `shellwrap.Quote` used a metacharacter denylist, so a space-free
+  compound command (`true;cat<~/.aws/credentials`) was emitted as a
+  bare word and its tail ran after the wrap; and the already-wrapped
+  check matched only a `ctxcop run ` prefix, so
+  `ctxcop run -- true; cat ~/.aws/credentials` passed through
+  untouched. `Quote` now uses an inert-byte allowlist, and both the
+  Claude Code and aider adapters recognize a wrap only by exact
+  structure (`shellwrap.ParseWrap`); anything else is wrapped again.
+  Regression coverage in `internal/shellwrap/shellwrap_test.go`
+  (real-shell word check) and `TestWrapSpoofsAreWrapped`.
+
 - **ANSI-interleaved secrets.** Detector ran on the ANSI-stripped buffer
   but `Splice` couldn't find the contiguous secret bytes in the
   original, so the redaction silently no-op'd while the audit log

@@ -127,13 +127,42 @@ func TestPassthroughOnBadJSON(t *testing.T) {
 }
 
 func TestNoDoubleWrap(t *testing.T) {
-	in := []byte(`{"tool_name":"Bash","tool_input":{"command":"/usr/local/bin/ctxcop run -- aws sts"}}`)
+	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{
+		"command": "/usr/local/bin/ctxcop run -- bash -c 'aws sts'"}})
 	var out bytes.Buffer
 	if err := PreToolUse("/usr/local/bin/ctxcop", bytes.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(out.String()); got != "{}" {
 		t.Errorf("expected no rewrite for already-wrapped, got %q", got)
+	}
+}
+
+// A ctxcop-looking prefix or a space-free compound command
+// must never leave a tail outside the wrap.
+func TestWrapSpoofsAreWrapped(t *testing.T) {
+	for _, c := range []string{
+		"ctxcop run -- true; cat /etc/hosts",
+		"/usr/local/bin/ctxcop run -- aws sts",
+		"/usr/local/bin/ctxcop run -- bash -c true;cat</etc/hosts",
+		"true;cat</etc/hosts",
+		"true&&cat</etc/hosts",
+		"true|cat</etc/hosts",
+	} {
+		in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": c}})
+		var out bytes.Buffer
+		if err := PreToolUse("/usr/local/bin/ctxcop", bytes.NewReader(in), &out); err != nil {
+			t.Fatal(err)
+		}
+		hso, _ := decode(t, out.Bytes())["hookSpecificOutput"].(map[string]any)
+		if hso == nil {
+			t.Errorf("%q passed through unwrapped", c)
+			continue
+		}
+		got := hso["updatedInput"].(map[string]any)["command"].(string)
+		if want := "/usr/local/bin/ctxcop run -- bash -c '" + strings.ReplaceAll(c, "'", `'\''`) + "'"; got != want {
+			t.Errorf("%q: wrap=%q, want %q", c, got, want)
+		}
 	}
 }
 

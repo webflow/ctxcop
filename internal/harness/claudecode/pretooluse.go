@@ -136,13 +136,7 @@ func handleBash(self string, input map[string]any, w io.Writer) error {
 		return passthrough(w)
 	}
 	bg, _ := input["run_in_background"].(bool)
-	subcmd := "run"
-	if bg {
-		subcmd = "run --stream"
-	}
-	// Wrap in `bash -c '<cmd>'` so shell builtins, pipelines, and heredocs
-	// keep their semantics. Without -c, exec uses argv[0] directly.
-	wrapped := fmt.Sprintf("%s %s -- bash -c %s", shellwrap.Quote(self), subcmd, shellwrap.Quote(cmd))
+	wrapped := shellwrap.Wrap(self, bg, cmd)
 
 	updated := make(map[string]any, len(input))
 	for k, v := range input {
@@ -385,17 +379,10 @@ func passthrough(w io.Writer) error {
 	return nil
 }
 
-// isAlreadyWrapped guards against re-firing on commands ctxcop already wrapped.
+// isAlreadyWrapped guards against re-firing on commands ctxcop already
+// wrapped. Anything short of an exact wrap is wrapped again: a nested wrap
+// is harmless, a skipped one leaks.
 func isAlreadyWrapped(command, self string) bool {
-	trimmed := strings.TrimLeft(command, " \t")
-	for _, p := range []string{
-		self + " run ",
-		shellwrap.Quote(self) + " run ",
-		"ctxcop run ",
-	} {
-		if strings.HasPrefix(trimmed, p) {
-			return true
-		}
-	}
-	return false
+	_, _, ok := shellwrap.ParseWrap(command, self)
+	return ok
 }

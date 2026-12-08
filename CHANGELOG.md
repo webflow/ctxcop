@@ -15,6 +15,23 @@ hardening pass done ahead of open-sourcing — is preserved in
 
 ## [Unreleased]
 
+## [0.1.3] — 2026-11-20
+
+### Security
+- **Bash wrap escape closed** ([GHSA-8jq9-pxfw-7w46](https://github.com/webflow/ctxcop/security/advisories/GHSA-8jq9-pxfw-7w46)). A Claude Code `Bash` command could run
+  partly outside `ctxcop run` and reach the model unredacted, either as a
+  space-free compound command (`true;cat<file`) that `Quote` left
+  unquoted, or by starting with a `ctxcop run ` look-alike prefix that
+  the hook treated as already wrapped. `Quote` now quotes every byte
+  outside an inert allowlist, and a command counts as already wrapped
+  only on an exact structural match. The aider `lint-cmd`/`test-cmd`
+  wrap gets the same fix; existing aider wraps that are not exact are
+  wrapped again on the next install.
+- **Go toolchain bumped to 1.26.11** for GO-2026-6859 (`net/http`
+  MaxBytesReader header race). **`github.com/andybalholm/brotli` v1.2.7**
+  (GO-2026-6888) and **`github.com/klauspost/compress` v1.20.2**
+  (GO-2026-6865) bumped; govulncheck reported all three as reachable.
+
 ## [0.1.2] — 2026-10-27
 
 ### Security
@@ -128,6 +145,7 @@ ctxcop's first public release.
 - Full line-by-line detail, including issue references, is in the
   [pre-1.0 dev log](docs/dev-log/CHANGELOG-pre-1.0.md).
 
+[0.1.3]: https://github.com/webflow/ctxcop/releases/tag/v0.1.3
 [0.1.2]: https://github.com/webflow/ctxcop/releases/tag/v0.1.2
 [0.1.1]: https://github.com/webflow/ctxcop/releases/tag/v0.1.1
 [0.1.0]: https://github.com/webflow/ctxcop/releases/tag/v0.1.0
