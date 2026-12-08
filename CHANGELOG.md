@@ -15,7 +15,7 @@ hardening pass done ahead of open-sourcing — is preserved in
 
 ## [Unreleased]
 
-## [0.1.3] — 2026-11-20
+## [0.1.3] — 2026-12-08
 
 ### Security
 - **Bash wrap escape closed** ([GHSA-8jq9-pxfw-7w46](https://github.com/webflow/ctxcop/security/advisories/GHSA-8jq9-pxfw-7w46)). A Claude Code `Bash` command could run
