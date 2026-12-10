@@ -65,7 +65,12 @@ ctxcop's hooks are designed to mitigate:
 
 1. **Credential extraction via tool output.** An agent runs `aws sts
    get-session-token`, the response contains AWS credentials, the agent
-   would otherwise see them. ctxcop intercepts and redacts.
+   would otherwise see them. ctxcop intercepts and redacts. On Claude
+   Code, Bash output has two layers: the `PreToolUse` wrap redacts it in
+   the child process, and `PostToolUse` re-scans the finished response
+   and redacts it again via `updatedToolOutput`. A defect in the wrap is
+   therefore not a single-layer leak; a second-layer hit is audited as
+   `redacted-postscan`, which marks a wrap gap worth reporting.
 2. **Credential leakage via context-window summarization.** Compaction
    compresses prior turns; credential-shaped values in source content can
    inherit into the summary. ctxcop warns at compact time.
@@ -173,7 +178,8 @@ list with the commit that closed them so the history is preserved.
 
 - **Bash wrap escape via shell metacharacters.** Two paths let part of
   a Claude Code `Bash` command run outside `ctxcop run`, with output
-  reaching the model unredacted (PostToolUse does not re-scan `Bash`):
+  reaching the model unredacted (PostToolUse did not re-scan `Bash` at
+  the time):
   `shellwrap.Quote` used a metacharacter denylist, so a space-free
   compound command (`true;cat<~/.aws/credentials`) was emitted as a
   bare word and its tail ran after the wrap; and the already-wrapped
@@ -183,7 +189,13 @@ list with the commit that closed them so the history is preserved.
   Claude Code and aider adapters recognize a wrap only by exact
   structure (`shellwrap.ParseWrap`); anything else is wrapped again.
   Regression coverage in `internal/shellwrap/shellwrap_test.go`
-  (real-shell word check) and `TestWrapSpoofsAreWrapped`.
+  (real-shell word check) and `TestWrapSpoofsAreWrapped`. As defense in
+  depth, Claude Code's PostToolUse now re-scans and redacts `Bash`
+  output too, so a future wrap defect is caught by a second layer
+  (`TestPostToolUseRescansBash`, `TestPostToolUseBashRescanE2E`). The
+  second layer depends on the client honoring `updatedToolOutput`; on a
+  client that ignores it, the model gets the `additionalContext` notice
+  only.
 
 - **ANSI-interleaved secrets.** Detector ran on the ANSI-stripped buffer
   but `Splice` couldn't find the contiguous secret bytes in the

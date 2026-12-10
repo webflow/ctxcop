@@ -11,10 +11,8 @@ import (
 	"time"
 )
 
-// A paused hook returns before reading stdin. Every harness bridge must
-// still be able to write a payload larger than the pipe buffer without
-// EPIPE, so the binary has to drain stdin before exiting.
-func TestPausedHooksDrainStdin(t *testing.T) {
+func buildBinary(t *testing.T) string {
+	t.Helper()
 	bin := filepath.Join(t.TempDir(), "ctxcop")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
@@ -22,6 +20,14 @@ func TestPausedHooksDrainStdin(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
+	return bin
+}
+
+// A paused hook returns before reading stdin. Every harness bridge must
+// still be able to write a payload larger than the pipe buffer without
+// EPIPE, so the binary has to drain stdin before exiting.
+func TestPausedHooksDrainStdin(t *testing.T) {
+	bin := buildBinary(t)
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".ctxcop"), 0o700); err != nil {
 		t.Fatal(err)
