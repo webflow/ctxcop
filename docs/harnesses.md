@@ -46,8 +46,8 @@ ctxcop releases treated PostToolUse as observe-only because the hook
 contract used to forbid response mutation; that's no longer true, and
 ctxcop now redacts in place instead of only warning.
 
-For non-(Bash|Read) tool calls, ctxcop scans `tool_response`. On a hit
-it emits both:
+For every tool call except `Read`, ctxcop scans `tool_response`. On a
+hit it emits both:
 
 - `updatedToolOutput`: a deep copy of the response with every matched
   string spliced to a `<REDACTED:…>` placeholder — the model doesn't
@@ -63,6 +63,31 @@ whose response carried a synthetic credential the model had no other
 access to came back as a placeholder, and the same run with
 `CTXCOP_POSTTOOLUSE=off` returned the literal. Fixture and full result in
 [testing/posttooluse-mcp](../testing/posttooluse-mcp/README.md).
+
+**Bash is scanned twice.** The PreToolUse wrap redacts Bash output in
+the child process. PostToolUse scans the finished response
+(`stdout`, `stderr`) again, so a wrap defect does not leak on its own:
+
+- Wrapped output already holds `<REDACTED:…>` placeholders. The
+  detector does not match placeholders, so clean wrapped output passes
+  through unchanged and nothing is re-flagged.
+- A hit means the wrap let a secret through. ctxcop redacts it with
+  `updatedToolOutput`, keeps the Bash output shape (`stdout`, `stderr`,
+  `interrupted`, `isImage`), adds a notice that names the second layer,
+  and writes the audit action `redacted-postscan` (other tools log
+  `redacted`).
+- `run_in_background`: the Bash call returns only a task id. The output
+  reaches the model later through a separate read tool (for example
+  `BashOutput`), which this handler scans like any other tool.
+- `ctxcop run --stream` can split a secret across chunk boundaries.
+  The PostToolUse re-scan sees the joined response, so it also catches
+  a secret that the streaming redactor missed.
+- There is no size cap: skipping a large response would be a silent
+  leak. The hook docs give no size limit for `tool_response`; the scan
+  costs about the same as the wrap's own scan of the same bytes.
+- `Read` is not re-scanned: PreToolUse already redirects it to a
+  redacted copy, and skip-listed fixture paths are passed through on
+  purpose.
 
 Two env knobs keep this signal useful instead of noisy:
 

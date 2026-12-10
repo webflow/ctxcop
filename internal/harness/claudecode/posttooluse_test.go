@@ -174,18 +174,6 @@ func TestGlobMatch(t *testing.T) {
 	}
 }
 
-func TestPostToolUseSkipsBash(t *testing.T) {
-	// Bash output is already redacted upstream by PreToolUse rewrite.
-	in := `{"tool_name":"Bash","tool_response":{"stdout":"AccessKey=` + akia + `"}}`
-	var out bytes.Buffer
-	if err := PostToolUse(strings.NewReader(in), &out); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(out.String()); got != "{}" {
-		t.Errorf("expected passthrough for Bash, got %q", got)
-	}
-}
-
 func TestPostToolUseSkipsRead(t *testing.T) {
 	in := `{"tool_name":"Read","tool_response":{"content":"file content with ` + akia + `"}}`
 	var out bytes.Buffer
@@ -225,5 +213,91 @@ func TestPostToolUseWarnsOnNestedMCPLeak(t *testing.T) {
 	}
 	if !strings.Contains(ctx, "messages[0].text") {
 		t.Errorf("missing JSON path: %q", ctx)
+	}
+}
+
+func runPostToolUse(t *testing.T, in string) map[string]any {
+	t.Helper()
+	var out bytes.Buffer
+	if err := PostToolUse(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatalf("decode: %v (%q)", err, out.String())
+	}
+	hso, _ := m["hookSpecificOutput"].(map[string]any)
+	return hso
+}
+
+// A Bash response that still carries a secret means the PreToolUse wrap was
+// bypassed; the second layer must redact it and keep the tool's output shape.
+func TestPostToolUseRescansBash(t *testing.T) {
+	t.Setenv("CTXCOP_POSTTOOLUSE_ALLOW", "")
+	t.Setenv("CTXCOP_POSTTOOLUSE", "")
+	for _, field := range []string{"stdout", "stderr"} {
+		t.Run(field, func(t *testing.T) {
+			resp := map[string]any{"stdout": "", "stderr": "", "interrupted": false, "isImage": false}
+			resp[field] = "aws_access_key_id = " + akia + "\n"
+			raw, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_response": resp})
+			hso := runPostToolUse(t, string(raw))
+			updated, ok := hso["updatedToolOutput"].(map[string]any)
+			if !ok {
+				t.Fatalf("no updatedToolOutput: %v", hso)
+			}
+			got, _ := updated[field].(string)
+			if strings.Contains(got, akia) || !strings.Contains(got, "<REDACTED:") {
+				t.Errorf("%s not redacted: %q", field, got)
+			}
+			for _, k := range []string{"stdout", "stderr", "interrupted", "isImage"} {
+				if _, ok := updated[k]; !ok {
+					t.Errorf("updatedToolOutput dropped %q: %v", k, updated)
+				}
+			}
+			if ctx, _ := hso["additionalContext"].(string); !strings.Contains(ctx, "second-layer") {
+				t.Errorf("notice does not name the second layer: %q", ctx)
+			}
+		})
+	}
+}
+
+// Wrapped output already carries placeholders; re-scanning must not flag them.
+func TestPostToolUseBashPlaceholdersPassThrough(t *testing.T) {
+	t.Setenv("CTXCOP_POSTTOOLUSE_ALLOW", "")
+	t.Setenv("CTXCOP_POSTTOOLUSE", "")
+	in := `{"tool_name":"Bash","tool_response":{"stdout":"aws_access_key_id = <REDACTED:ctxcop-aws-access-key:OLIA>\nkey=<REDACTED:generic-api-key>\n","stderr":"","interrupted":false,"isImage":false}}`
+	var out bytes.Buffer
+	if err := PostToolUse(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "{}" {
+		t.Errorf("placeholder-only output re-flagged: %q", got)
+	}
+}
+
+func TestPostToolUseBashCleanPassesThrough(t *testing.T) {
+	t.Setenv("CTXCOP_POSTTOOLUSE_ALLOW", "")
+	t.Setenv("CTXCOP_POSTTOOLUSE", "")
+	in := `{"tool_name":"Bash","tool_response":{"stdout":"ok\n","stderr":"","interrupted":false,"isImage":false}}`
+	var out bytes.Buffer
+	if err := PostToolUse(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "{}" {
+		t.Errorf("clean Bash output rewritten: %q", got)
+	}
+}
+
+// run_in_background output reaches the model through a separate read tool,
+// not Bash; that path must be scanned too.
+func TestPostToolUseScansBackgroundShellRead(t *testing.T) {
+	t.Setenv("CTXCOP_POSTTOOLUSE_ALLOW", "")
+	t.Setenv("CTXCOP_POSTTOOLUSE", "")
+	for _, tool := range []string{"BashOutput", "TaskOutput"} {
+		raw, _ := json.Marshal(map[string]any{"tool_name": tool, "tool_response": map[string]any{"stdout": "key " + akia}})
+		hso := runPostToolUse(t, string(raw))
+		if b, _ := json.Marshal(hso["updatedToolOutput"]); strings.Contains(string(b), akia) || !strings.Contains(string(b), "REDACTED") {
+			t.Errorf("%s output not redacted: %s", tool, b)
+		}
 	}
 }

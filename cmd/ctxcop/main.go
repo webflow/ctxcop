@@ -62,12 +62,11 @@ SUBCOMMANDS:
         proceeds.
 
   hook post-tool-use
-        Claude Code PostToolUse handler. Scans tool_response for tools
-        whose output PreToolUse cannot redact in flight (WebFetch, mcp__*,
-        and any tool other than Bash/Read). Cannot un-leak — the response
-        is already in context — but emits an additionalContext warning so
-        the model knows to treat the value as compromised and not propagate
-        it, and writes an audit entry.
+        Claude Code PostToolUse handler. Scans tool_response for every
+        tool except Read (WebFetch, mcp__*, and Bash as a second layer
+        behind the PreToolUse wrap). On a hit, replaces the response with
+        a redacted copy via updatedToolOutput, adds an additionalContext
+        notice, and writes an audit entry.
 
   hook user-prompt-submit
         Claude Code UserPromptSubmit handler. Blocks the user's prompt if

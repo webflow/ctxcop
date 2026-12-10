@@ -32,10 +32,13 @@ type postToolUseHSO struct {
 // "replaces the tool's result") and pairs it with an additionalContext
 // notice — belt-and-suspenders for Claude Code versions or tools that
 // don't honor the mutation, and for the case where fail-open swallowed
-// an encode error. Skipped: Bash/Read (covered at PreToolUse),
-// CTXCOP_POSTTOOLUSE_ALLOW matches (intentional secret-store reads —
-// mutating those would break the workflow), CTXCOP_POSTTOOLUSE=off.
-// Fail-open.
+// an encode error. Bash is re-scanned even though PreToolUse already wraps
+// it, so a wrap defect is not a single-layer leak; a Bash hit is audited as
+// "redacted-postscan" because it means the wrap let something through.
+// Skipped: Read (PreToolUse redirects it to a redacted copy; skip-listed
+// fixture paths are passed through on purpose), CTXCOP_POSTTOOLUSE_ALLOW
+// matches (intentional secret-store reads — mutating those would break the
+// workflow), CTXCOP_POSTTOOLUSE=off. Fail-open.
 func PostToolUse(r io.Reader, w io.Writer) error {
 	if strings.EqualFold(os.Getenv("CTXCOP_POSTTOOLUSE"), "off") {
 		return passthrough(w)
@@ -52,7 +55,7 @@ func PostToolUse(r io.Reader, w io.Writer) error {
 		return passthrough(w)
 	}
 	switch in.ToolName {
-	case "", "Bash", "Read":
+	case "", "Read":
 		return passthrough(w)
 	}
 	if len(in.ToolResponse) == 0 {
@@ -83,16 +86,21 @@ func PostToolUse(r io.Reader, w io.Writer) error {
 		return passthrough(w)
 	}
 
+	action, lead := "redacted", ""
+	if in.ToolName == "Bash" {
+		action = "redacted-postscan"
+		lead = "This output got past the PreToolUse wrap unredacted; ctxcop's second-layer scan caught it. "
+	}
 	notice := fmt.Sprintf(
-		"ctxcop notice: the previous %s response included credential-pattern data (rule: %s) at %q. "+
+		"ctxcop notice: the previous %s response included credential-pattern data (rule: %s) at %q. %s"+
 			"ctxcop has substituted a <REDACTED:...> placeholder for the value; if your Claude Code "+
 			"client doesn't yet honor tool-output rewrites and you still see the literal value above, "+
 			"handle the value with care: don't echo it into chat, don't write it to a file, don't copy "+
 			"it into subsequent tool inputs, and rotate it if this was unintentional. "+
 			"To suppress this notice for tools you control (e.g. an intentional secret-store read), "+
 			"set CTXCOP_POSTTOOLUSE_ALLOW (comma-separated globs).",
-		in.ToolName, strings.Join(rules, ", "), where)
-	audit.Log(audit.Entry{Tool: in.ToolName, Action: "redacted", Rules: rules, Field: where})
+		in.ToolName, strings.Join(rules, ", "), where, lead)
+	audit.Log(audit.Entry{Tool: in.ToolName, Action: action, Rules: rules, Field: where})
 
 	out := postToolUseOutput{
 		HookSpecificOutput: postToolUseHSO{
